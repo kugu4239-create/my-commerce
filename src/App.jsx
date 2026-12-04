@@ -10109,33 +10109,22 @@ function _searchKwCandidates(s){
   }
   return out;
 }
-function _pickBestFromItems(items,targetKey,targetFull){
+// 카페24 Admin API(/api/cafe24-sale) 응답의 products 배열에서 최적 매칭.
+// 기존 검색 HTML 파싱(_pickBestFromItems)과 동일 규칙: 앞 4글자 일치만
+// 후보, 풀 공통접두(lcp) 길이 tiebreak. 할인율은 정가(price) 대비
+// PC 할인판매가(pc_discount_price)로 계산 — 할인 없으면 0%.
+function _pickBestFromProducts(products,targetKey,targetFull){
   let best=null,bestLcp=-1;
-  items.forEach(li=>{
-    const a=li.querySelector("strong.name a");
-    if(!a) return;
-    const nameClone=a.cloneNode(true);
-    nameClone.querySelectorAll(".displaynone").forEach(el=>el.remove());
-    const rawName=(nameClone.textContent||"").replace(/\s+/g," ").trim();
+  products.forEach(p=>{
+    // 어드민 입력 상품명의 HTML 태그(<br> 등) 제거
+    const rawName=String(p?.product_name||"").replace(/<[^>]*>/g," ").replace(/\s+/g," ").trim();
     if(!rawName) return;
     if(_matchKey(rawName)!==targetKey) return; // 앞 4글자 일치만 후보
-    let rate=0,salePrice=0;
-    const saleLi=li.querySelector("li.prd_price_sale");
-    if(saleLi){
-      const saleClone=saleLi.cloneNode(true);
-      saleClone.querySelectorAll(".displaynone").forEach(el=>el.remove());
-      const saleTxt=(saleClone.textContent||"").trim();
-      const pctMatch=saleTxt.match(/(\d+(?:\.\d+)?)\s*%/);
-      if(pctMatch) rate=parseFloat(pctMatch[1]);
-      salePrice=parseInt(saleTxt.replace(/\d+(?:\.\d+)?\s*%/,"").replace(/[^0-9]/g,""),10)||0;
-    }else{
-      const priceLi=li.querySelector("li.product_price");
-      if(priceLi){
-        const priceClone=priceLi.cloneNode(true);
-        priceClone.querySelectorAll(".displaynone").forEach(el=>el.remove());
-        salePrice=parseInt((priceClone.textContent||"").replace(/[^0-9]/g,""),10)||0;
-      }
-    }
+    const price=parseFloat(p?.price)||0;
+    const dp=parseFloat(p?.pc_discount_price);
+    const hasSale=Number.isFinite(dp)&&dp>0&&price>0&&dp<price;
+    const salePrice=Math.round(hasSale?dp:price);
+    const rate=hasSale?Math.round((1-dp/price)*1000)/10:0;
     const nm=_normName(rawName);
     let lcp=0;
     while(lcp<nm.length&&lcp<targetFull.length&&nm[lcp]===targetFull[lcp]) lcp++;
@@ -10149,12 +10138,16 @@ async function fetchMerryonOnlineSaleRate(productName){
   const targetKey=_matchKey(productName);
   const targetFull=_normName(productName);
   for(const kw of kws){
-    const res=await fetch(`/api/merryon-search?keyword=${encodeURIComponent(kw)}`);
+    // 카페24 봇 차단으로 검색 HTML 프록시(/api/merryon-search)가 끊겨
+    // Admin API 기반 /api/cafe24-sale 로 전환 (2026-12-04). 포함 검색이라
+    // 키워드 4→3→2 글자 축소 재시도 로직은 그대로 유효.
+    const res=await fetch(`/api/cafe24-sale?keyword=${encodeURIComponent(kw)}`);
     if(!res.ok) throw new Error("HTTP "+res.status);
-    const doc=new DOMParser().parseFromString(await res.text(),"text/html");
-    const items=doc.querySelectorAll("ul.prdList li.prd_list");
-    if(!items.length) continue; // 0건이면 키워드 줄여서 재시도
-    const best=_pickBestFromItems(items,targetKey,targetFull);
+    const data=await res.json();
+    if(!data?.ok) throw new Error(data?.reason||"카페24 API 오류");
+    const products=data.products||[];
+    if(!products.length) continue; // 0건이면 키워드 줄여서 재시도
+    const best=_pickBestFromProducts(products,targetKey,targetFull);
     if(best) return best;
     // 결과는 있는데 매칭 키(앞 4글자) 일치 없으면 키워드 더 줄여도 결과 동일 — 중단
     return null;
