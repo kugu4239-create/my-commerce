@@ -2162,9 +2162,11 @@ function ProductCommentModal({name,comments,onClose,onAdded,onDeleted}){
             ?<div style={{fontSize:12,color:D.textMeta,textAlign:"center",padding:"24px 0"}}>아직 코멘트가 없습니다</div>
             :comments.map(c=>(
               <div key={c.id} style={{padding:"8px 0",borderBottom:`1px solid ${D.border}`}}>
-                <div style={{display:"flex",gap:6,alignItems:"baseline",marginBottom:3}}>
+                <div style={{display:"flex",gap:6,alignItems:"baseline",marginBottom:3,flexWrap:"wrap"}}>
                   <span style={{fontSize:11,fontWeight:600,color:D.text}}>{c.author||"익명"}</span>
+                  {(c.customer_name||"").trim()&&<span style={{fontSize:11,fontWeight:600,color:D.textSub}}>{c.customer_name}</span>}
                   <span style={{fontSize:10,color:D.textMeta}}>{String(c.created_at||"").slice(0,16).replace("T"," ")}</span>
+                  {(c.order_no||"").trim()&&<span style={{fontSize:10,color:D.textMeta}}>· {c.order_no}</span>}
                   <button onClick={()=>del(c.id)} title="삭제"
                     style={{marginLeft:"auto",background:"transparent",border:"none",color:D.textMeta,fontSize:11,cursor:"pointer",padding:0}}>✕</button>
                 </div>
@@ -12274,6 +12276,8 @@ function CSDataInput() {
           // 고객 코멘트 열(선택) — 값이 있으면 해당 상품의 상품 코멘트
           // (product_comments, 반품 Top 상품명 클릭 모달)로 함께 등록.
           const commentCol=findCol("고객코멘트","코멘트","comment");
+          // 고객 성명 열(선택) — 코멘트에 성명·주문번호를 함께 표시 (사용자 요청)
+          const custCol=findCol("수령자","고객명","주문자이름","수취인");
           const missingCs=[];
           if(!prodCol)   missingCs.push("상품명");
           if(!reasonCol) missingCs.push("반품사유");
@@ -12340,6 +12344,7 @@ function CSDataInput() {
             const channel=rawCh?normChannel(rawCh):"자사몰";
             const orderNo=orderCol?String(r[orderCol]||"").trim():"";
             const rawComment=commentCol?String(r[commentCol]||"").trim():"";
+            const rawCust=custCol?String(r[custCol]||"").trim():"";
             for(const prod of splitProducts(rawProd)){
               if(!prod) continue;
               // 29CM 식 [COLOR]/[SIZE] 서술자는 저장 시점에 제거 —
@@ -12354,9 +12359,12 @@ function CSDataInput() {
               newEntries.push(entry);
               // 고객 코멘트 → 상품 코멘트 리스트 등록 (사용자 요청).
               // created_at 은 CS 접수일(KST 자정)로 기록해 시간순 정렬 유지.
+              // order_no 를 고유 키로 함께 저장 — 재업로드 중복 방지 기준.
+              // customer_name(수령자) 도 저장해 모달에서 성명·주문번호 표시.
               if(rawComment){
                 commentEntries.push({product_name:cleaned,norm_name:normProdName(cleaned),
-                  comment:rawComment,author:"고객 CS",created_at:`${lastDate}T00:00:00+09:00`});
+                  comment:rawComment,author:"고객 CS",created_at:`${lastDate}T00:00:00+09:00`,
+                  order_no:orderNo,customer_name:rawCust});
               }
             }
           }
@@ -12385,19 +12393,52 @@ function CSDataInput() {
             insErr=await batchInsert(newEntries.map(e=>{const c={...e};delete c.order_no;return c;}));
             if(!insErr) orderColNote=" · 주문번호는 DB 미저장 — supabase/cs_data.sql 재실행으로 order_no 컬럼 추가 필요";
           }
-          // 고객 코멘트 → product_comments 등록. norm_name+내용 기준으로
-          // 기존과 중복이면 스킵 (같은 파일 재업로드 멱등). 테이블 미생성
-          // /실패 시 코멘트만 조용히 건너뛰고 CS 저장 흐름은 유지.
+          // 고객 코멘트 → product_comments 등록. 중복 방지 기준 (사용자 리포트:
+          // 올릴 때마다 누적):
+          //   1) 주문번호 있는 코멘트 — 주문번호|상품 고유 키 (문구가 수정돼도 중복 방지)
+          //   2) 주문번호 없는 코멘트 — 기존대로 상품|내용 키
+          // 기존 조회는 1,000건 단위 페이지네이션 — Supabase 기본 한도에 걸려
+          // 1,000건 초과분이 "기존"으로 안 잡혀 재업로드마다 쌓이던 원인 수정.
+          // 테이블 미생성/실패 시 코멘트만 조용히 건너뛰고 CS 저장 흐름은 유지.
           let cmtNote="";
           if(commentEntries.length){
             try{
-              const{data:exist}=await db.from("product_comments").select("norm_name,comment");
-              const seen=new Set((exist||[]).map(c=>`${c.norm_name}|${c.comment}`));
-              const fresh=commentEntries.filter(c=>!seen.has(`${c.norm_name}|${c.comment}`));
+              let exist=[];
+              for(let off=0;;off+=1000){
+                const{data:pg,error:pgErr}=await db.from("product_comments")
+                  .select("norm_name,comment,order_no").range(off,off+999);
+                if(pgErr&&/order_no/i.test(pgErr.message||"")){
+                  // order_no 컬럼 미생성(구버전 SQL) — 컬럼 없이 재조회
+                  const{data:pg2}=await db.from("product_comments").select("norm_name,comment").range(off,off+999);
+                  if(!pg2||!pg2.length)break;
+                  exist=exist.concat(pg2);
+                  if(pg2.length<1000)break;
+                  continue;
+                }
+                if(pgErr||!pg||!pg.length)break;
+                exist=exist.concat(pg);
+                if(pg.length<1000)break;
+              }
+              const byOrder=new Set(exist.filter(c=>(c.order_no||"").trim()).map(c=>`${c.order_no}|${c.norm_name}`));
+              const byText=new Set(exist.map(c=>`${c.norm_name}|${c.comment}`));
+              const fresh=[];
+              for(const c of commentEntries){
+                const ok=c.order_no?`${c.order_no}|${c.norm_name}`:null;
+                const tk=`${c.norm_name}|${c.comment}`;
+                if((ok&&byOrder.has(ok))||byText.has(tk)) continue;
+                if(ok)byOrder.add(ok);           // 같은 배치 내 중복도 1건만
+                byText.add(tk);
+                fresh.push(c);
+              }
               if(fresh.length){
-                const{error:cErr}=await db.from("product_comments").insert(fresh);
-                if(!cErr) cmtNote=` · 고객 코멘트 ${fresh.length}건 등록`;
-                else cmtNote=" · 고객 코멘트 등록 실패 (product_comments 테이블 확인)";
+                let{error:cErr}=await db.from("product_comments").insert(fresh);
+                if(cErr&&/order_no|customer_name/i.test(cErr.message||"")){
+                  // 컬럼 미생성(구버전 SQL) — 주문번호·성명만 빼고 재시도 (SQL 재실행 유도)
+                  const retry=await db.from("product_comments").insert(fresh.map(c=>{const x={...c};delete x.order_no;delete x.customer_name;return x;}));
+                  cErr=retry.error;
+                  if(!cErr) cmtNote=` · 고객 코멘트 ${fresh.length}건 등록 (주문번호·성명 미저장 — supabase/product_comments.sql 재실행 필요)`;
+                }else if(!cErr) cmtNote=` · 고객 코멘트 ${fresh.length}건 등록`;
+                if(cErr) cmtNote=" · 고객 코멘트 등록 실패 (product_comments 테이블 확인)";
               }else cmtNote=" · 고객 코멘트는 모두 기존과 중복";
             }catch{cmtNote=" · 고객 코멘트 등록 실패 (product_comments 테이블 확인)";}
           }
