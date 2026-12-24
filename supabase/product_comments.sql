@@ -22,8 +22,10 @@ alter table public.product_comments
 alter table public.product_comments
   add column if not exists customer_name text not null default '';
 
--- 이미 쌓인 '고객 CS' 중복 코멘트 1회 정리 (멱등 — 중복 없으면 아무것도 안 지움):
--- 같은 상품(norm_name)+같은 문구(comment)의 고객 CS 코멘트는 가장 오래된 1건만 남긴다.
+-- 이미 쌓인 '고객 CS' 중복 코멘트 정리 (멱등 — 중복 없으면 아무것도 안 지움):
+-- 같은 상품(norm_name)+같은 문구(comment)의 고객 CS 코멘트는 1건만 남긴다.
+-- 생존 우선순위: 주문번호 있는 행 > 성명 있는 행 > 최신 행 (사용자 요청:
+-- 오래된 무기명 문구 대신 이름·주문번호 달린 코멘트가 살아남게).
 -- 수기로 작성한 코멘트(author<>'고객 CS')는 건드리지 않는다.
 delete from public.product_comments
 where author = '고객 CS'
@@ -31,7 +33,8 @@ where author = '고객 CS'
     select distinct on (norm_name, comment) id
     from public.product_comments
     where author = '고객 CS'
-    order by norm_name, comment, created_at
+    order by norm_name, comment,
+      (order_no <> '') desc, (customer_name <> '') desc, created_at desc
   );
 
 -- RLS: 앱은 anon 키로 접근 — 읽기·쓰기·삭제 모두 허용 (팀 내부 도구)
