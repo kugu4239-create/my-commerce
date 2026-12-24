@@ -388,6 +388,16 @@ function filterByDate(rows, dateField, period, customStart, customEnd, upToYeste
     const cut=[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');
     return rows.filter(r => r[dateField] >= cut && r[dateField] <= ceiling);
   }
+  if (period === "m1m7") {
+    // 7일 전까지의 한 달 [한달+7일 전 ~ 7일 전] — 최근 7일(반품이 아직
+    // 들어오지 않은 신규 출고분)을 제외한 확정 구간. 반품률을 성숙한
+    // 데이터로 보기 위한 프리셋 (사용자 요청).
+    const e=new Date(); e.setDate(e.getDate()-7);
+    const end=[e.getFullYear(),String(e.getMonth()+1).padStart(2,'0'),String(e.getDate()).padStart(2,'0')].join('-');
+    const s=new Date(e); s.setMonth(s.getMonth()-1);
+    const cut=[s.getFullYear(),String(s.getMonth()+1).padStart(2,'0'),String(s.getDate()).padStart(2,'0')].join('-');
+    return rows.filter(r => r[dateField] >= cut && r[dateField] <= end);
+  }
   if (period === "tm") {
     const n=new Date();
     const cut=[n.getFullYear(),String(n.getMonth()+1).padStart(2,'0'),'01'].join('-');
@@ -418,6 +428,7 @@ function getPeriodStr(period, customStart, customEnd) {
     return `${customStart.replace(/-/g,'.')} ~ ${customEnd.replace(/-/g,'.')}`;
   if(period==="all") return "전체";
   if(period==="yd"){const d=new Date(today);d.setDate(d.getDate()-1);return fmt(d);}
+  if(period==="m1m7"){const e=new Date(today);e.setDate(e.getDate()-7);const s=new Date(e);s.setMonth(s.getMonth()-1);return `${fmt(s)} ~ ${fmt(e)}`;}
   if(period==="tm"){const s=new Date(today.getFullYear(),today.getMonth(),1);return `${fmt(s)} ~ ${todayStr}`;}
   const s=new Date(today);
   if(period==="7d") s.setDate(s.getDate()-7);
@@ -2578,6 +2589,7 @@ function Dashboard({ orders, stocks, revenues, storeSales=[], ts, onRefresh }) {
     if(p==="7d"){const c=new Date();c.setDate(c.getDate()-7);return`${fmt(c)} ~ ${todayStr}`;}
     if(p==="14d"){const c=new Date();c.setDate(c.getDate()-14);return`${fmt(c)} ~ ${todayStr}`;}
     if(p==="1m"){const c=new Date();c.setMonth(c.getMonth()-1);return`${fmt(c)} ~ ${todayStr}`;}
+    if(p==="m1m7"){const e=new Date();e.setDate(e.getDate()-7);const s=new Date(e);s.setMonth(s.getMonth()-1);return`${fmt(s)} ~ ${fmt(e)} · 최근 7일 출고 제외(확정 구간)`;}
     if(p==="tm"){const c=new Date(today.getFullYear(),today.getMonth(),1);return`${fmt(c)} ~ ${todayStr}`;}
     if(p==="3m"){const c=new Date();c.setMonth(c.getMonth()-3);return`${fmt(c)} ~ ${todayStr}`;}
     if(p==="6m"){const c=new Date();c.setMonth(c.getMonth()-6);return`${fmt(c)} ~ ${todayStr}`;}
@@ -2609,7 +2621,7 @@ function Dashboard({ orders, stocks, revenues, storeSales=[], ts, onRefresh }) {
       <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:16,flexWrap:"wrap",gap:8}}>
         <div style={{display:"flex",flexDirection:"column",gap:5}}>
           <CalDrop id="kpi" period={period} setPeriod={setPeriod}
-            presets={[["yd","어제"],["7d","최근 7일"],["tm","이번 한달"],["1m","최근 한달"],["3m","최근 3개월"],["all","전체"]]}
+            presets={[["yd","어제"],["7d","최근 7일"],["tm","이번 한달"],["1m","최근 한달"],["m1m7","한달(~7일 전)"],["3m","최근 3개월"],["all","전체"]]}
             start={customStart} setStart={setCustomStart}
             end={customEnd} setEnd={setCustomEnd}
             calOpenFor={calOpenFor} setCalOpenFor={setCalOpenFor}/>
