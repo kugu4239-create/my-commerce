@@ -13532,7 +13532,8 @@ function EasyAdminUploader({ onUpdate, histRefreshKey=0 }) {
           data.filter(r=>{
             if(!r[orderIdCol]) return false;
             const chRaw=String(r[channelCol]||"").trim();
-            if(chRaw==="MERRYONOVERSEA") return false;
+            // 해외몰 제외 — "MERRYON OVERSEA" 처럼 공백이 섞인 표기도 흡수
+            if(chRaw.replace(/\s+/g,"").toUpperCase()==="MERRYONOVERSEA") return false;
             if(chRaw==="예약거래") return false; // 매장 CSV로 별도 집계
             return true;
           }).forEach(r=>{
