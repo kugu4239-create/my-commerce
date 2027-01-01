@@ -4,6 +4,8 @@ import dayjs from "dayjs";
 // XLSX and papaparse are lazy-loaded on first use to keep initial bundle small
 const getXLSX = () => import("xlsx").then(m => m);
 const getPapa = () => import("papaparse").then(m => m.default);
+// AI 에이전트 화면 — 처음 열 때만 로드
+const AgentPage = React.lazy(() => import("./agent/AgentPage.jsx"));
 import {
   BarChart, Bar, LineChart, Line, XAxis, YAxis, CartesianGrid,
   Tooltip, ResponsiveContainer, Cell, PieChart, Pie, Legend,
@@ -1745,6 +1747,12 @@ async function authLogout(){
   if(!AUTH_ENABLED) return;
   const sb=await getAuthSupabase();
   await sb.auth.signOut(); // onAuthStateChange 가 게이트를 다시 잠근다
+}
+
+async function getAuthToken(){
+  const sb=await getAuthSupabase();
+  const {data}=await sb.auth.getSession(); // 만료 임박 시 자동 갱신
+  return data?.session?.access_token||"";
 }
 
 export function LoginGate({children}){
@@ -23273,7 +23281,7 @@ function MainPhotoBoard(){
 export default function App() {
   // gmv(GMV 계산기)는 메뉴/라우팅에서 제거 (사용자 요청, 2026-08-11).
   // GmvCalculator 컴포넌트 코드는 복원 대비 보존.
-  const validPages=["dashboard","promo","input","compare","impact","funnel","reorder","carryover","mainphotos"];
+  const validPages=["agent","dashboard","promo","input","compare","impact","funnel","reorder","carryover","mainphotos"];
   // 기본(첫 진입) 화면 — 대시보드 대신 메인 사진 모아보기 (사용자 요청).
   // 해시가 있으면 해당 페이지 유지 (북마크/새로고침 동작 불변).
   const hashPage=()=>{const h=window.location.hash.replace("#","");return validPages.includes(h)?h:"mainphotos";};
@@ -23409,6 +23417,7 @@ export default function App() {
   },[]);
 
   const nav=[
+    {key:"agent",label:"AI 에이전트"},
     {key:"dashboard",label:"대시보드"},
     {key:"compare",label:"데이터 컴페어"},
     {key:"promo",label:"프로모션 플로우"},
@@ -23425,6 +23434,11 @@ export default function App() {
   // 이미지가 사이트 진입 직후 바로 뜨기 시작한다 (사용자 리포트: 이미지
   // 로딩 시작이 늦음). 로딩 중 다른 메뉴로 이동하면 기존대로 로딩 화면.
   const ready=!appLoading||page==="mainphotos";
+  // 에이전트는 한 번 열면 계속 마운트 — 다른 메뉴를 보고 와도 대화가 유지된다.
+  const [agentOpened,setAgentOpened]=useState(page==="agent");
+  if(page==="agent"&&!agentOpened) setAgentOpened(true);
+  const agentCtx=useMemo(()=>({orders,revenues,storeSales,analyze,calcInvRow,wasShipped,getSupabase}),
+    [orders,revenues,storeSales]);
   const [visible,setVisible]=useState(false);
   useEffect(()=>{if(ready){const t=setTimeout(()=>setVisible(true),30);return()=>clearTimeout(t);}},[ready]);
 
@@ -23474,6 +23488,14 @@ export default function App() {
 
       {/* main content */}
       <div style={{ flex:1, overflowY:"auto" }}>
+        {agentOpened&&(
+          <div style={{display:page==="agent"?"block":"none"}}>
+            <React.Suspense fallback={null}>
+              <AgentPage active={page==="agent"} ctx={agentCtx} apps={nav.filter(n=>n.key!=="agent")}
+                getToken={getAuthToken} onOpen={setPage}/>
+            </React.Suspense>
+          </div>
+        )}
         {page==="dashboard"&&(
           <Dashboard orders={orders} stocks={stocks} revenues={revenues} storeSales={storeSales} ts={ts}
             onRefresh={loadData}/>
